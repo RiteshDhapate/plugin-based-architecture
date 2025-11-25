@@ -1,0 +1,21 @@
+{
+  "name": "com.example.local-todo",
+  "version": "1.0.0",
+  "displayName": "Local Todo Widget",
+  "description": "A local development todo widget for testing the plugin system",
+  "author": "Dev Team",
+  "entry": "/example-plugin.html",
+  "integrity": "sha256-local0000dev1111test2222plugin3333example4444todo5555widget6666",
+  "permissions": ["storage", "telemetry", "ui:mount:sidebar"],
+  "capabilities": ["widget"],
+  "mountPoints": [
+    {
+      "type": "sidebar",
+      "id": "plugin-sidebar",
+      "label": "Local Todos"
+    }
+  ],
+  "compatibility": {
+    "hostVersion": ">=1.0.0 <3.0.0"
+  }
+}
