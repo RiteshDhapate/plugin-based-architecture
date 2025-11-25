@@ -1,0 +1,171 @@
+1 — High-level goals (what this system delivers)
+
+Host app (React + Vite/Next) that loads independent plugins at runtime.
+
+Plugins are third-party or in-repo packages that register features without host rebuilds.
+
+Clear plugin manifest + runtime API (capabilities, lifecycle hooks, permissions).
+
+Sandboxed execution (iframe / isolated bundle / worker) with secure messaging.
+
+Versioning, capabilities negotiation, and safe upgrade path.
+
+Production concerns: CI/CD, signing, integrity checks, monitoring, performance budgets, tests.
+
+2 — Core design & concepts
+
+Terminology
+
+Host: main app (shell) — provides core UI, services, and plugin runtime.
+
+Plugin: independent package exposing a manifest and entrypoint that the host can load.
+
+Plugin Registry: optional service (or directory) listing available plugins (URL + version + integrity).
+
+Plugin API / Bridge: typed runtime API exposing services: storage, router, telemetry, auth, HTTP client, theme, i18n.
+
+Design principles
+
+Explicit manifest describing capabilities & permissions.
+
+Minimal host surface area: narrow, typed bridge API.
+
+Plugins run sandboxed; host validates manifests & signatures before load.
+
+Plugin bundles must be small; lazy load plugin code only when needed.
+
+Backwards/forwards version negotiation on API surface.
+
+3 — Plugin manifest (JSON schema — canonical source)
+{
+  "name": "com.example.todo-plugin",
+  "version": "1.2.0",
+  "displayName": "Todo",
+  "description": "Adds a Todo widget",
+  "author": "Team X",
+  "entry": "https://cdn.example.com/plugins/todo/v1.2.0/main.js",
+  "integrity": "sha256-BASE64",
+  "permissions": ["storage", "http:get:/api/user/*", "ui:mount:sidebar"],
+  "capabilities": ["widget", "route"],
+  "mountPoints": [
+    { "type": "sidebar", "id": "todo-sidebar", "label": "Todos" }
+  ],
+  "compatibility": { "hostVersion": ">=1.0.0 <3.0.0" },
+  "signedBy": "publisher-key-id"
+}
+
+
+Host must validate integrity, check signedBy, and verify compatibility before loading.
+
+4 — Host ↔ Plugin runtime API (TypeScript types)
+// host-types.ts
+export type Permission =
+  | "storage"
+  | `http:${"get"|"post"|"put"|"delete"}:${string}` // allowlist
+  | "ui:mount:sidebar"
+  | "ui:mount:toolbar";
+
+export interface PluginContext {
+  id: string;
+  hostVersion: string;
+  permissions: Permission[];
+  api: {
+    storage: {
+      get(key: string): Promise<any>;
+      set(key: string, value: any): Promise<void>;
+    };
+    http: {
+      request(input: {method: string; url: string; headers?: Record<string,string>; body?: any}): Promise<any>;
+    };
+    router: {
+      navigate(path: string): void;
+      registerRoute(path: string, mount: (el: HTMLElement) => void): void;
+    };
+    telemetry: {
+      track(event: string, props?: Record<string,any>): void;
+    };
+    i18n: {
+      t(key: string): string;
+    };
+  };
+}
+
+export interface PluginModule {
+  mount(ctx: PluginContext, mountPoint: HTMLElement): Promise<void> | void;
+  unmount?(ctx: PluginContext, mountPoint: HTMLElement): Promise<void> | void;
+  onHostEvent?(event: string, payload?: any): void;
+}
+
+
+Host exposes this api object via a messaging bridge (postMessage) or direct injection when running plugin in same realm (less secure).
+
+5 — Loading strategy (production-safe)
+
+Discovery: Host fetches plugin registry or uses configured list (with CDN URLs).
+
+Manifest validation:
+
+Check JSON schema.
+
+Verify compatibility vs host version.
+
+Check signedBy (signature verification) and integrity (SRI).
+
+Permission grant UI: show user/admin what plugin requests; allow enable/disable.
+
+Load bundle:
+
+Preferred: load plugin in an iframe that uses a minimal runtime and communicates via the typed bridge (postMessage). This isolates DOM/CSS and JS.
+
+Alternative: Dynamic ES module import into host realm but restrict api to a narrow interface and run plugin code in a web worker where possible.
+
+Mounting: Host calls plugin mount with PluginContext and target mount node.
+
+Lifecycle: allow unmount, upgrade (hot-swap), and sandboxed crash handling.
+
+6 — Sandboxing & security
+
+Iframes: sandbox="allow-scripts allow-same-origin" carefully chosen. Host should run plugin from trusted origin or use CSP and postMessage.
+
+CSP: enforce a strict Content Security Policy on plugin bundles and CDN hosting.
+
+SRI & signing: plugin registry should include integrity (SRI) and publisher digital signature; host must verify before execution.
+
+Permission least privilege: plugins request specific permissions (no global host access).
+
+Rate limits & quotas: guard host services (storage, HTTP) behind quotas.
+
+Audit logging: every plugin action logged in telemetry and security logs.
+
+Admin approval workflow for third-party plugins.
+
+7 — Performance strategies
+
+Code-splitting and lazy load plugins only when needed (user opens sidebar, route, etc.).
+
+Use HTTP/2 or CDN for plugin assets.
+
+Preload small plugin manifests only; defer heavy assets.
+
+Monitor time-to-interactive for plugin mounts; set timeouts and fallback UI.
+
+Set resource budgets per plugin (max bundle size, memory).
+
+8 — Developer DX & package format
+
+Plugin package (npm or simple tarball) should contain:
+
+/plugin
+  /dist
+    main.js            // UMD or ESM build (preferred ESM)
+    vendor.js
+  plugin-manifest.json
+  signature.sig
+  README.md
+
+
+Local dev:
+
+plugin-dev-server that serves manifest + bundle with proper CORS headers.
+
+host has a dev-mode that loads plugin from local URL.
